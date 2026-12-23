@@ -76,6 +76,7 @@ hc_terminals() {
       [[ "$pid" =~ ^[0-9]+$ ]] && sid=$(agy_open_session "$pid")
     fi
     [[ -n "$sid" ]] || sid=$(jq -r '.claude_session // ""' <<<"$info")
+    [[ -n "$sid" ]] || sid=$(claude_pid_session "$info")
     out+=("$(jq -c --arg sid "$sid" '. + {known_session: $sid}' <<<"$info")")
   done
   printf '%s\n' "${out[@]+"${out[@]}"}" | jq -cs "$AGENT_MAP"'
@@ -84,6 +85,17 @@ hc_terminals() {
         cwd: (.foreground.cwd // .cwd // null), foreground_cwd: (.foreground.cwd // .cwd // null),
         terminal_title: (.title // ""), focused: true,
         agent_session: (if .known_session != "" then {kind: "id", value: .known_session} else null end)}]'
+}
+
+# Claude Code records each process's current session id under its pid. That stays
+# exact when another Claude session, in or outside Herdr, shares the folder;
+# matching transcripts by folder finds several there and gives up.
+claude_pid_session() {
+  local pid file
+  pid=$(jq -r "$AGENT_MAP"'select(((.status.app // .foreground.name // "") | plugin_agent) == "claude") | .foreground.pid | numbers' <<<"$1")
+  file="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$pid.json"
+  [[ -n "$pid" && -f "$file" ]] || return 0
+  jq -r --argjson pid "$pid" 'select(.pid == $pid) | .sessionId | strings | select(test("^[A-Za-z0-9._-]+$"))' "$file" 2>/dev/null
 }
 
 # Prints the session id only when the process holds exactly one session open.
