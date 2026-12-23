@@ -13,6 +13,14 @@ const STATE_DIR = ".local/state/herdr/plugins/cache-hit-app";
 // Its own config too, so settings for a Herdr TUI install do not apply here.
 const CONFIG_DIR = ".config/herdr/plugins/config/cache-hit-app";
 
+// Minutes left in place of the expiry clock: "~01:46 ⇣46.8k" becomes "55m ⇣46.8k".
+// Every scan redraws the panel, so it counts down without a timer of its own.
+function countdown(tok, now) {
+  const left = Math.floor((Number(tok.cache_deadline) * 1000 - now) / 60000);
+  if (!tok.cache || !Number.isFinite(left)) return tok.cache; // cold or unknown: no clock
+  return tok.cache.replace(/~\S+/, left < 1 ? "<1m" : `${left}m`);
+}
+
 export default class CacheHit extends View {
   init(_props, cx) {
     this.meta = {};
@@ -106,6 +114,6 @@ export default class CacheHit extends View {
           .child(v_flex().flex_1().min_w(0)
             .child(div().truncate().child(`${a.space_name} / ${a.tab_name || a.tab_index}`))
             .child(div().truncate().text_color(t.dim).text_size(11).child(`${a.app ?? "agent"} · ${a.address}`)))
-          .child(div().text_color(color[tok.cache_state] ?? t.dim).child(tok.cache ?? "–"))));
+          .child(div().text_color(color[tok.cache_state] ?? t.dim).child(countdown(tok, now) ?? "–"))));
   }
 }
