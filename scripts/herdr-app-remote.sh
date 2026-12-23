@@ -5,7 +5,17 @@
 #   scan               what the mod runs over there: one scan, then the stored
 #                      metadata of that machine's terminals as one JSON array
 set -euo pipefail
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+self=${BASH_SOURCE[0]//\\//} # no dirname here: Git Bash can start without its own tools on PATH
+[[ "$self" == */* ]] || self=./$self
+ROOT="$(cd -- "${self%/*}/.." && pwd)"
+# Windows: the Git Bash and tool folders install-herdr-app-mod.sh recorded for the app.
+RECORDED="${ROOT%/.local/share/*}/.config/herdr-app/mods/cache-hit"
+if [[ -n "${WSL_DISTRO_NAME:-}" && "$ROOT" == /mnt/?/* && -f "$RECORDED/bash-path" ]]; then
+  # Herdr on Windows finds WSL's `bash` first, and that one would answer for
+  # WSL's terminals. Start again in Git Bash.
+  exec "$(wslpath -u "$(<"$RECORDED/bash-path")")" "$(wslpath -m "$ROOT")/scripts/herdr-app-remote.sh" "$@"
+fi
+[[ -f "$RECORDED/runtime-path" ]] && PATH="$(<"$RECORDED/runtime-path"):$PATH"
 export PATH="$HOME/.local/bin:$PATH" # where Herdr links hc
 DIR=.local/share/herdr-cache-hit     # under that machine's home; main.js runs it there
 
