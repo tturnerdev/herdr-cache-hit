@@ -5,7 +5,7 @@
 // shim refuses to type into terminals, so the cache warmer cannot run here.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, appHome, exec, home, readTextFile, run, setShared, shared, theme } from "herdr";
+import { agents, appHome, exec, home, layout, readTextFile, run, setShared, shared, theme } from "herdr";
 
 const SCAN_MS = 300000;
 const TICK_MS = 15000; // how soon a new agent's empty row is looked at
@@ -22,6 +22,21 @@ function countdown(tok, now) {
   const left = Math.floor((Number(tok.cache_deadline) * 1000 - now) / 60000);
   if (!tok.cache || !Number.isFinite(left)) return tok.cache; // cold or unknown: no clock
   return tok.cache.replace(/~\S+/, left < 1 ? "<1m" : `${left}m`);
+}
+
+function find(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) {
+    const found = find(child, id);
+    if (found) return found;
+  }
+  return null;
+}
+
+// In a sidebar folded to its rail (the width the shipped mods go by) there is no room for text.
+function inRail() {
+  const sidebar = find(layout(), "sidebar");
+  return (sidebar?.size?.px ?? Infinity) < 160 && Boolean(find(sidebar, "cache-hit"));
 }
 
 export default class CacheHit extends View {
@@ -123,6 +138,7 @@ export default class CacheHit extends View {
 
   render() {
     const t = theme();
+    if (inRail()) return div().size_full().bg(t.chrome);
     const now = Date.now();
     const color = { hot: t.done, expiring: t.blocked, unknown: t.dim, cold: t.dim };
     const rows = agents().map((a) => {
@@ -135,13 +151,13 @@ export default class CacheHit extends View {
     return v_flex().size_full().bg(t.chrome).p(10).gap(4).text_size(12.5).text_color(t.foreground)
       .child(div().text_color(t.muted).text_size(11).child("PROMPT CACHE"))
       .when(Boolean(this.error), (el) => el.child(div().text_color(t.blocked).child(this.error)))
-      .children(rows.map(({ a, tok }) =>
+      .child(v_flex().id("cache-rows").flex_1().min_h(0).gap(4).overflow_y_scrollbar().mode("hover").children(rows.map(({ a, tok }) =>
         h_flex().id(`c-${a.address}`).gap(8).px(6).py(3).rounded(5).justify_between()
           .hover((s) => s.bg(t.hover))
           .on_click(() => run("agent.focus", { terminal: a.address }))
           .child(v_flex().flex_1().min_w(0)
             .child(div().truncate().child(`${a.space_name} / ${a.tab_name || a.tab_index}`))
             .child(div().truncate().text_color(t.dim).text_size(11).child(`${a.app ?? "agent"} · ${a.address}`)))
-          .child(div().text_color(color[tok.cache_state] ?? t.dim).child(countdown(tok, now) ?? "–"))));
+          .child(div().text_color(color[tok.cache_state] ?? t.dim).child(countdown(tok, now) ?? "–")))));
   }
 }
