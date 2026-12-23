@@ -1,13 +1,16 @@
 // Experimental Herdr App (GUI) front end for the cache-hit plugin.
 // Install: scripts/install-herdr-app-mod.sh (copies this folder and records the checkout).
-// Every 15 s it runs watch.sh through scripts/herdr-app-shim.sh, then shows
+// Every 5 min it runs watch.sh through scripts/herdr-app-shim.sh, then shows
 // the metadata the shim stored for each agent terminal. Display only: the
 // shim refuses to type into terminals, so the cache warmer cannot run here.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, appHome, exec, home, readTextFile, run, setShared, shared, theme } from "herdr";
 
-const SCAN_MS = 15000;
+const SCAN_MS = 300000;
+const TICK_MS = 15000; // how soon a new agent's empty row is looked at
+// The scanner's copy on other machines, from their home folder: see scripts/herdr-app-remote.sh.
+const REMOTE_SCAN = [".local/share/herdr-cache-hit/scripts/herdr-app-remote.sh", "scan"];
 // Separate from a Herdr TUI install of the plugin: pane ids, locks and timers differ.
 const STATE_DIR = ".local/state/herdr/plugins/cache-hit-app";
 // Its own config too, so settings for a Herdr TUI install do not apply here.
@@ -35,7 +38,12 @@ export default class CacheHit extends View {
       if (!this.root) this.error = "plugin-root missing: run scripts/install-herdr-app-mod.sh";
       this.scan(cx);
     });
-    cx.timer.every(SCAN_MS, (cx) => this.scan(cx));
+    // Everything is checked every SCAN_MS. A row with no values yet is also checked when its
+    // agent appears or changes status, so it does not stay empty until the next round.
+    cx.timer.every(TICK_MS, (cx) => {
+      const empty = agents().some((a) => !this.meta[a.address]?.tokens?.cache && this.seen?.[a.address] !== a.status);
+      if (empty || Date.now() - (this.scanned ?? 0) >= SCAN_MS) this.scan(cx);
+    });
   }
 
   // The plugin's environment, pointed at Herdr App.
@@ -58,9 +66,20 @@ export default class CacheHit extends View {
     return exec("env", [...vars, "sh", `${this.root}/scripts/run-bash.sh`, script, ...args], { cwd: this.root });
   }
 
+  // Agents on another machine are scanned there, by the copy the installer put in place.
+  // It answers with that machine's own addresses ("t10"); here they are "machine/t10".
+  async scanOn(machine) {
+    const r = await exec("bash", REMOTE_SCAN, { on: machine });
+    if (r.code === 127) throw new Error(`no scanner there: run scripts/herdr-app-remote.sh install ${machine}`);
+    if (r.code !== 0) throw new Error(r.stderr.trim() || `scan exited ${r.code}`);
+    return Object.fromEntries(JSON.parse(r.stdout).map((m) => [`${machine}/${m.pane}`, m]));
+  }
+
   scan(cx) {
     if (!this.root || this.busy) return;
     this.busy = true;
+    this.scanned = Date.now();
+    this.seen = Object.fromEntries(agents().map((a) => [a.address, a.status]));
     cx.spawn(async (cx) => {
       try {
         const r = await this.bashExec(this.env(), `${this.root}/watch.sh`);
@@ -70,6 +89,15 @@ export default class CacheHit extends View {
         for (const a of agents()) {
           const text = await readTextFile(`${dir}/${a.address}.json`);
           if (text) try { meta[a.address] = JSON.parse(text); } catch {}
+        }
+        for (const machine of new Set(agents().filter((a) => a.address.includes("/")).map((a) => a.address.split("/")[0]))) {
+          try {
+            Object.assign(meta, await this.scanOn(machine));
+          } catch (e) {
+            // Out of reach for now: its last values still count down to the right time.
+            for (const [address, m] of Object.entries(this.meta)) if (address.startsWith(`${machine}/`)) meta[address] = m;
+            this.error = `${machine}: ${e?.message ?? e}`;
+          }
         }
         this.meta = meta;
         this.publish(meta);
